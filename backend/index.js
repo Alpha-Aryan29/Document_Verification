@@ -10,10 +10,18 @@ const pinataSDK = require("@pinata/sdk");
 const app = express();
 app.use(cors());
 
-// Initialize Pinata using JWT
-const pinata = new pinataSDK({
-  pinataJWTKey: process.env.PINATA_JWT,
-});
+// Initialize Pinata using JWT (only if a real token is provided)
+const PINATA_JWT = process.env.PINATA_JWT;
+const isPinataConfigured =
+  PINATA_JWT && PINATA_JWT !== "your_pinata_jwt_token_here";
+
+let pinata = null;
+if (isPinataConfigured) {
+  pinata = new pinataSDK({ pinataJWTKey: PINATA_JWT });
+  console.log("✅ Pinata configured");
+} else {
+  console.warn("⚠️  Pinata JWT not configured — IPFS uploads will be skipped");
+}
 
 // Configure Multer storage
 const storage = multer.diskStorage({
@@ -41,26 +49,32 @@ app.post("/upload", upload.single("file"), async (req, res) => {
       .update(fileBuffer)
       .digest("hex");
 
-    // 2) Upload to IPFS
-    const stream = fs.createReadStream(filePath);
+    let cid = "not_configured";
 
-    const result = await pinata.pinFileToIPFS(stream, {
-      pinataMetadata: {
-        name: req.file.filename,
-      },
-    });
+    // 2) Upload to IPFS (only if Pinata is configured)
+    if (pinata) {
+      const stream = fs.createReadStream(filePath);
+      const result = await pinata.pinFileToIPFS(stream, {
+        pinataMetadata: {
+          name: req.file.filename,
+        },
+      });
+      cid = result.IpfsHash;
+      console.log("CID:", cid);
+    } else {
+      console.log("Skipping IPFS upload (Pinata not configured)");
+    }
 
     // 3) Delete temp file
     fs.unlinkSync(filePath);
 
-    console.log("CID:", result.IpfsHash);
     console.log("HASH:", hash);
 
     // 4) RETURN BOTH
     res.json({
       success: true,
-      cid: result.IpfsHash,
-      hash: hash
+      cid: cid,
+      hash: hash,
     });
 
   } catch (error) {
@@ -95,6 +109,7 @@ app.get('/', (req, res) => {
     res.send("Backend Server is Running Successfully!");
 });
 
-app.listen(3000, () => {
-  console.log("Server running at http://localhost:3000");
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => {
+  console.log(`Server running at http://localhost:${PORT}`);
 });
